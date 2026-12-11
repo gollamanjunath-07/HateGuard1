@@ -1,346 +1,196 @@
-<!DOCTYPE html>
-<html lang="en">
+{% extends "base.html" %}
 
-<head>
+{% block title %}Dashboard — HateGuard AI{% endblock %}
 
-    <meta charset="UTF-8">
-
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
-
-    <title>HateGuard - AI Dashboard</title>
-
-    <link rel="stylesheet"
-          href="{{ url_for('static', filename='style.css') }}">
-
-</head>
-
-
-<body>
-
-
-<!-- =====================================================
-     NAVBAR
-====================================================== -->
-
-<nav class="navbar">
-
-    <div class="logo">
-        🛡️ HateGuard
-    </div>
-
-
-    <div class="nav-links">
-
-        <a href="{{ url_for('dashboard') }}">
-            Dashboard
-        </a>
-
-        <a href="{{ url_for('analytics') }}">
-            Analytics
-        </a>
-
-        <a href="{{ url_for('history') }}">
-            History
-        </a>
-
-        <a href="{{ url_for('logout') }}">
-            Logout
-        </a>
-
-    </div>
-
-</nav>
-
-
-
-<!-- =====================================================
-     MAIN CONTAINER
-====================================================== -->
-
-<div class="container dashboard">
-
-
-    <!-- =================================================
-         HEADER
-    ================================================== -->
-
-    <div class="hero">
-
-        <h1>
-            🛡️ HateGuard Dashboard
-        </h1>
-
-        <p>
-            Welcome, <strong>{{ username }}</strong>
-        </p>
-
-        <p>
-            hate speech detection and content moderation
-        </p>
-
-    </div>
-
-
-
-    <!-- =================================================
-         STATISTICS
-    ================================================== -->
-
-    <div class="stats-grid">
-
-
-        <!-- TOTAL -->
-
-        <div class="stat-card">
-
-            <h3>
-                Total Analyses
-            </h3>
-
-            <div class="stat-number">
-                {{ total }}
-            </div>
-
+{% block content %}
+<main class="container">
+    <section class="page-header">
+        <div>
+            <h1>HateGuard Dashboard</h1>
+            <p>Welcome back, <strong>{{ username }}</strong>. Analyze text in real time with our 3-class NLP classifier.</p>
         </div>
+        <div class="scope-pill">
+            <span>Model: {{ "Active" if model_loaded else "Offline" }}</span>
+        </div>
+    </section>
 
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}
+            <div class="alert {{ category }}">{{ message }}</div>
+        {% endfor %}
+    {% endwith %}
 
-        <!-- HATE -->
+    <section class="stats-grid">
+        <div class="stat-card">
+            <div class="stat-label">Total Analyses</div>
+            <div class="stat-number">{{ total }}</div>
+            <div class="stat-meta">Messages scanned by you</div>
+        </div>
 
         <div class="stat-card danger-card">
-
-            <h3>
-                Hate Speech
-            </h3>
-
-            <div class="stat-number">
-                {{ hate_count }}
-            </div>
-
+            <div class="stat-label">Hate Speech</div>
+            <div class="stat-number">{{ hate_count }}</div>
+            <div class="stat-meta">High-severity flagged content</div>
         </div>
 
-
-        <!-- SAFE -->
+        <div class="stat-card warning-card">
+            <div class="stat-label">Offensive</div>
+            <div class="stat-number">{{ offensive_count }}</div>
+            <div class="stat-meta">Abusive or profane language</div>
+        </div>
 
         <div class="stat-card safe-card">
+            <div class="stat-label">Safe Content</div>
+            <div class="stat-number">{{ safe_count }}</div>
+            <div class="stat-meta">Clean &amp; constructive messages</div>
+        </div>
+    </section>
 
-            <h3>
-                Safe Content
-            </h3>
+    <section class="dashboard-split">
+        <div class="card">
+            <h2 class="card-title">Analyze Text</h2>
+            <p class="card-subtitle">Enter any comment, message, or post below to classify it as Safe, Offensive, or Hate Speech.</p>
 
-            <div class="stat-number">
-                {{ safe_count }}
-            </div>
+            <form method="POST" action="{{ url_for('predict') }}">
+                <label for="text">Content to Analyze</label>
+                <textarea
+                    id="text"
+                    name="text"
+                    rows="6"
+                    placeholder="Type or paste text here..."
+                    required
+                ></textarea>
 
+                <div class="analyzer-meta">
+                    <div class="sample-chips">
+                        <button type="button" class="chip-btn" onclick="fillSample('Hello everyone, hope you are having a wonderful day!')">Safe Greeting</button>
+                        <button type="button" class="chip-btn" onclick="fillSample('You are a complete idiot and shut up')">Toxic Remark</button>
+                        <button type="button" class="chip-btn" onclick="fillSample('I hate all immigrants, they should be banned from the country')">Hate Speech Test</button>
+                    </div>
+                    <span class="char-count" id="charCount">0 characters</span>
+                </div>
+
+                <button type="submit" class="primary-btn">Run AI Detection</button>
+            </form>
         </div>
 
+        <div class="card">
+            <h2 class="card-title">System Overview</h2>
+            <p class="card-subtitle">Live detection pipeline status and quick navigation.</p>
 
-        <!-- OFFENSIVE -->
-
-        <div class="stat-card">
-
-            <h3>
-                Offensive
-            </h3>
-
-            <div class="stat-number">
-                {{ offensive_count }}
+            <div class="status-list">
+                <div class="status-row">
+                    <span>Classifier Engine</span>
+                    {% if model_loaded %}
+                        <span class="status-dot online">&#9679; Loaded (3-Class)</span>
+                    {% else %}
+                        <span class="status-dot offline">&#9679; Not Loaded</span>
+                    {% endif %}
+                </div>
+                <div class="status-row">
+                    <span>Vectorizer</span>
+                    <span class="status-dot info">TF-IDF (1-2 ngrams)</span>
+                </div>
+                <div class="status-row">
+                    <span>Database</span>
+                    <span class="status-dot online">&#9679; Connected</span>
+                </div>
+                <div class="status-row">
+                    <span>Account Role</span>
+                    <span class="status-dot info">{{ current_role|capitalize }}</span>
+                </div>
             </div>
 
+            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:20px;">
+                <a href="{{ url_for('history') }}" class="button-link secondary-btn" style="flex:1;">View History</a>
+                <a href="{{ url_for('analytics') }}" class="button-link secondary-btn" style="flex:1;">View Analytics</a>
+                {% if is_moderator %}
+                <a href="{{ url_for('moderator') }}" class="button-link" style="width:100%;">Open Moderator Queue</a>
+                {% endif %}
+            </div>
         </div>
+    </section>
 
-    </div>
-
-
-
-    <!-- =================================================
-         ANALYSIS CARD
-    ================================================== -->
-
-    <div class="card">
-
-        <h2>
-            🔍 Analyze Text
-        </h2>
-
-        <p style="color:#94a3b8; margin-bottom:20px;">
-
-            Enter a sentence or message below and HateGuard
-            will classify it using the trained machine learning model.
-
-        </p>
-
-
-        <form method="POST"
-              action="{{ url_for('predict') }}">
-
-
-            <label for="text">
-
-                Enter Text
-
-            </label>
-
-
-            <textarea
-                id="text"
-                name="text"
-                rows="7"
-                placeholder="Enter text to analyze..."
-                required></textarea>
-
-
-            <button
-                type="submit"
-                class="primary-btn">
-
-                🔎 Analyze Text
-
-            </button>
-
-        </form>
-
-    </div>
-
-
-    <!-- =================================================
-         RECENT PREDICTIONS
-    ================================================== -->
-
-    <div class="chart-card"
-         style="margin-top:30px;">
-
-        <h2>
-            📋 Recent Predictions
-        </h2>
-
+    <section class="card">
+        <div class="toolbar">
+            <div>
+                <h2 class="card-title">Recent Predictions</h2>
+                <p class="card-subtitle" style="margin-bottom:0;">Your latest 10 content scans</p>
+            </div>
+            {% if recent_predictions %}
+            <a href="{{ url_for('history') }}" class="button-link secondary-btn small-btn">See Full History</a>
+            {% endif %}
+        </div>
 
         {% if recent_predictions %}
-
-
-        <div class="table-container"
-             style="margin-top:20px;">
-
-
+        <div class="table-container">
             <table>
-
                 <thead>
-
                     <tr>
-
-                        <th>
-                            Text
-                        </th>
-
-                        <th>
-                            Prediction
-                        </th>
-
-                        <th>
-                            Confidence
-                        </th>
-
-                        <th>
-                            Date
-                        </th>
-
+                        <th>Text</th>
+                        <th>Prediction</th>
+                        <th>Confidence</th>
+                        <th>Status</th>
+                        <th>Date</th>
                     </tr>
-
                 </thead>
-
-
                 <tbody>
-
-
                     {% for item in recent_predictions %}
-
                     <tr>
-
-
-                        <td class="content-cell">
-
-                            {{ item["text"] }}
-
-                        </td>
-
-
+                        <td class="content-cell">{{ item["text"] }}</td>
                         <td>
-
                             {% if item["prediction"] == "Hate Speech" %}
-
-                                <span class="badge hate-badge">
-                                    🚨 Hate Speech
-                                </span>
-
+                                <span class="badge hate-badge">Hate Speech</span>
                             {% elif item["prediction"] == "Offensive" %}
-
-                                <span class="badge hate-badge">
-                                    ⚠️ Offensive
-                                </span>
-
+                                <span class="badge offensive-badge">Offensive</span>
                             {% else %}
-
-                                <span class="badge safe-badge">
-                                    ✓ Safe
-                                </span>
-
+                                <span class="badge safe-badge">Safe</span>
                             {% endif %}
-
                         </td>
-
-
+                        <td>{{ "%.2f"|format(item["confidence"] or 0) }}%</td>
                         <td>
-
-                            {{ "%.2f"|format(item["confidence"] or 0) }}%
-
+                            <span class="badge status-badge {{ (item['status'] or 'Safe')|lower }}">
+                                {{ item["status"] or "Safe" }}
+                            </span>
                         </td>
-
-
-                        <td>
-
-                            {{ item["created_at"] }}
-
-                        </td>
-
-
+                        <td>{{ item["created_at"] }}</td>
                     </tr>
-
                     {% endfor %}
-
-
                 </tbody>
-
             </table>
-
-
         </div>
-
-
         {% else %}
-
-
         <div class="empty">
-
-            <h3>
-                📭 No Predictions Yet
-            </h3>
-
-            <p>
-                Analyze some text to see your results here.
-            </p>
-
+            <div class="empty-icon">&#128235;</div>
+            <h3>No Predictions Yet</h3>
+            <p>Submit a message in the analyzer above to see your first classification result.</p>
         </div>
-
-
         {% endif %}
+    </section>
+</main>
+{% endblock %}
 
+{% block scripts %}
+<script>
+const textarea = document.getElementById("text");
+const charCount = document.getElementById("charCount");
 
-    </div>
+function updateCharCount() {
+    if (!textarea || !charCount) return;
+    const len = textarea.value.length;
+    charCount.textContent = len + (len === 1 ? " character" : " characters");
+}
 
+function fillSample(sampleText) {
+    if (!textarea) return;
+    textarea.value = sampleText;
+    updateCharCount();
+    textarea.focus();
+}
 
-</div>
-
-
-</body>
-
-</html>
+if (textarea) {
+    textarea.addEventListener("input", updateCharCount);
+    updateCharCount();
+}
+</script>
+{% endblock %}

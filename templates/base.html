@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}HateGuard AI{% endblock %}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=asset_version) }}">
+    {% block head_extra %}{% endblock %}
+</head>
+<body>
+
+{% if session.get("user_id") %}
+<nav class="navbar">
+    <a href="{{ url_for('dashboard') }}" class="logo">
+        <span class="logo-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            </svg>
+        </span>
+        <span>HateGuard</span>
+    </a>
+
+    <div class="nav-links">
+        <a href="{{ url_for('dashboard') }}" class="{% if request.endpoint == 'dashboard' %}active{% endif %}">Dashboard</a>
+        <a href="{{ url_for('history') }}" class="{% if request.endpoint == 'history' %}active{% endif %}">History</a>
+        <a href="{{ url_for('analytics') }}" class="{% if request.endpoint == 'analytics' %}active{% endif %}">Analytics</a>
+        {% if is_moderator %}
+        <a href="{{ url_for('moderator') }}" class="{% if request.endpoint == 'moderator' %}active{% endif %}">Moderator</a>
+        {% endif %}
+    </div>
+
+    <div class="nav-user">
+        <div class="user-chip">
+            <span>{{ current_user }}</span>
+            <span class="role-tag">{{ current_role }}</span>
+        </div>
+        <a href="{{ url_for('logout') }}" class="logout-link">Logout</a>
+    </div>
+</nav>
+{% endif %}
+
+{% block content %}{% endblock %}
+
+{% if session.get("user_id") %}
+<footer class="footer">
+    HateGuard AI &bull; Real-Time Hate Speech Detection &amp; Content Moderation
+</footer>
+{% endif %}
+
+{% block scripts %}{% endblock %}
+</body>
+</html>

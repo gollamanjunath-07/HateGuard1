@@ -1,30 +1,23 @@
-
-# ============================================================
-# HATEGUARD - AI POWERED HATE SPEECH DETECTION SYSTEM
-# Complete Updated Flask Application
-# ============================================================
-
 import os
 import sqlite3
-import joblib
-
-from datetime import datetime
+import time
+from datetime import datetime, timedelta
 from functools import wraps
 
+import joblib
 from flask import (
     Flask,
+    flash,
+    redirect,
     render_template,
     request,
-    redirect,
-    url_for,
     session,
-    flash
+    url_for,
 )
+from werkzeug.security import check_password_hash, generate_password_hash
 
-from werkzeug.security import (
-    generate_password_hash,
-    check_password_hash
-)
+from database import create_database, get_connection
+from text_utils import clean_text
 
 
 # ============================================================
@@ -35,178 +28,59 @@ app = Flask(__name__)
 
 app.secret_key = os.environ.get(
     "HATEGUARD_SECRET_KEY",
-    "HateGuard_Development_Key_2026"
+    "HateGuard_Development_Key_2026",
 )
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=7)
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+MODEL_PATH = os.path.join(BASE_DIR, "model", "hate_model.pkl")
+VECTORIZER_PATH = os.path.join(BASE_DIR, "model", "vectorizer.pkl")
+ASSET_VERSION = str(int(time.time()))
 
-DATABASE = os.path.join(BASE_DIR, "hate_speech.db")
-
-MODEL_PATH = os.path.join(
-    BASE_DIR, "model", "hate_model.pkl"
-)
-
-VECTORIZER_PATH = os.path.join(
-    BASE_DIR, "model", "vectorizer.pkl"
-)
+# Class index -> Human-readable label (matches train_model.py)
+CLASS_LABEL_MAP = {
+    "0": "Hate Speech",
+    "1": "Offensive",
+    "2": "Safe",
+    "hate": "Hate Speech",
+    "hate speech": "Hate Speech",
+    "hatespeech": "Hate Speech",
+    "hate_speech": "Hate Speech",
+    "offensive": "Offensive",
+    "offensive speech": "Offensive",
+    "offensive_language": "Offensive",
+    "safe": "Safe",
+    "neither": "Safe",
+    "normal": "Safe",
+    "not hate": "Safe",
+    "not_hate": "Safe",
+    "not hate speech": "Safe",
+    "non-hate": "Safe",
+    "non_hate": "Safe",
+}
 
 
 # ============================================================
-# DATABASE CONNECTION
+# DATABASE & MODEL INITIALIZATION
 # ============================================================
 
 def get_db():
-    conn = sqlite3.connect(DATABASE)
-    conn.row_factory = sqlite3.Row
-    return conn
+    return get_connection()
 
-
-# ============================================================
-# DATABASE INITIALIZATION
-# ============================================================
 
 def init_db():
-
-    conn = get_db()
-    cursor = conn.cursor()
-
-    # Create users table
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT UNIQUE NOT NULL,
-            email TEXT UNIQUE,
-            password TEXT NOT NULL,
-            role TEXT NOT NULL DEFAULT 'user',
-            created_at TEXT
-        )
-    """)
-
-    # Add missing columns to existing users table
-    cursor.execute("PRAGMA table_info(users)")
-    user_columns = {
-        row["name"] for row in cursor.fetchall()
-    }
-
-    if "email" not in user_columns:
-        cursor.execute(
-            "ALTER TABLE users ADD COLUMN email TEXT"
-        )
-
-    if "created_at" not in user_columns:
-        cursor.execute(
-            "ALTER TABLE users ADD COLUMN created_at TEXT"
-        )
-
-    if "role" not in user_columns:
-        cursor.execute("""
-            ALTER TABLE users
-            ADD COLUMN role TEXT NOT NULL DEFAULT 'user'
-        """)
-
-    # Create predictions table
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS predictions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT,
-            text TEXT NOT NULL,
-            prediction TEXT NOT NULL,
-            confidence REAL,
-            created_at TEXT,
-            status TEXT DEFAULT 'Safe'
-        )
-    """)
-
-    # Add missing columns to existing predictions table
-    cursor.execute("PRAGMA table_info(predictions)")
-    prediction_columns = {
-        row["name"] for row in cursor.fetchall()
-    }
-
-    if "username" not in prediction_columns:
-        cursor.execute(
-            "ALTER TABLE predictions ADD COLUMN username TEXT"
-        )
-
-    if "confidence" not in prediction_columns:
-        cursor.execute(
-            "ALTER TABLE predictions ADD COLUMN confidence REAL"
-        )
-
-    if "created_at" not in prediction_columns:
-        cursor.execute(
-            "ALTER TABLE predictions ADD COLUMN created_at TEXT"
-        )
-
-    if "status" not in prediction_columns:
-        cursor.execute("""
-            ALTER TABLE predictions
-            ADD COLUMN status TEXT DEFAULT 'Safe'
-        """)
-
-    # Set initial status for old records
-    cursor.execute("""
-        UPDATE predictions
-        SET status = CASE
-            WHEN prediction IN ('Hate Speech', 'Offensive')
-                THEN 'Flagged'
-            ELSE 'Safe'
-        END
-        WHERE status IS NULL OR status = ''
-    """)
-
-    # Create default moderator if it does not exist
-    admin = cursor.execute("""
-        SELECT id FROM users WHERE username = ?
-    """, ("admin",)).fetchone()
-
-    if admin is None:
-
-        hashed_password = generate_password_hash(
-            "admin123",
-            method="pbkdf2:sha256"
-        )
-
-        cursor.execute("""
-            INSERT INTO users
-            (username, email, password, role, created_at)
-            VALUES (?, ?, ?, ?, ?)
-        """, (
-            "admin",
-            "admin@hateguard.local",
-            hashed_password,
-            "moderator",
-            datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        ))
-
-        print("Default moderator account created.")
-        print("Username: admin")
-        print("Password: admin123")
-
-    else:
-        # Ensure the default admin account has moderator access
-        cursor.execute("""
-            UPDATE users
-            SET role = 'moderator'
-            WHERE username = 'admin'
-        """)
-
-    conn.commit()
-    conn.close()
-
+    create_database()
     print("DATABASE INITIALIZED SUCCESSFULLY")
 
-
-# ============================================================
-# LOAD MACHINE LEARNING MODEL
-# ============================================================
 
 model = None
 vectorizer = None
 
 
 def load_model():
-
     global model, vectorizer
 
     if not os.path.exists(MODEL_PATH):
@@ -220,51 +94,54 @@ def load_model():
     try:
         model = joblib.load(MODEL_PATH)
         vectorizer = joblib.load(VECTORIZER_PATH)
-
         print("MODEL LOADED SUCCESSFULLY")
-
     except Exception as error:
         print("MODEL LOADING ERROR:", error)
         model = None
         vectorizer = None
 
 
+# Initialize on import so gunicorn / flask run also work out of the box
+init_db()
+load_model()
+
+
+@app.context_processor
+def inject_globals():
+    """Expose common template helpers like cache-busted asset version and role checks."""
+    role = session.get("role", "user")
+    return {
+        "asset_version": ASSET_VERSION,
+        "is_moderator": role in ("admin", "moderator"),
+        "current_user": session.get("username", ""),
+        "current_role": role,
+    }
+
+
 # ============================================================
-# LOGIN REQUIRED DECORATOR
+# AUTH DECORATORS
 # ============================================================
 
 def login_required(function):
-
     @wraps(function)
     def decorated_function(*args, **kwargs):
-
         if "user_id" not in session:
             flash("Please login to continue.", "warning")
             return redirect(url_for("login"))
-
         return function(*args, **kwargs)
 
     return decorated_function
 
 
-# ============================================================
-# MODERATOR REQUIRED DECORATOR
-# ============================================================
-
 def moderator_required(function):
-
     @wraps(function)
     def decorated_function(*args, **kwargs):
-
         if "user_id" not in session:
             flash("Please login first.", "warning")
             return redirect(url_for("login"))
 
         if session.get("role") not in ("admin", "moderator"):
-            flash(
-                "Access denied. Moderator privileges required.",
-                "danger"
-            )
+            flash("Access denied. Moderator privileges required.", "danger")
             return redirect(url_for("dashboard"))
 
         return function(*args, **kwargs)
@@ -273,33 +150,75 @@ def moderator_required(function):
 
 
 # ============================================================
-# HOME
+# HELPER FUNCTIONS
+# ============================================================
+
+def map_prediction_label(raw_prediction) -> str:
+    key = str(raw_prediction).lower().strip()
+    if key in CLASS_LABEL_MAP:
+        return CLASS_LABEL_MAP[key]
+    if "hate" in key:
+        return "Hate Speech"
+    if "offensive" in key:
+        return "Offensive"
+    return "Safe"
+
+
+def classify_text(text: str):
+    """Run TF-IDF + classifier inference and return (label, confidence, prob_breakdown)."""
+    cleaned = clean_text(text)
+
+    if not cleaned:
+        return "Safe", 100.0, {"hate": 0.0, "offensive": 0.0, "safe": 100.0}
+
+    transformed = vectorizer.transform([cleaned])
+    raw_pred = model.predict(transformed)[0]
+    label = map_prediction_label(raw_pred)
+
+    breakdown = {"hate": 0.0, "offensive": 0.0, "safe": 0.0}
+    confidence = 0.0
+
+    if hasattr(model, "predict_proba"):
+        probs = model.predict_proba(transformed)[0]
+        classes = [map_prediction_label(c) for c in getattr(model, "classes_", [])]
+
+        for cls_name, prob in zip(classes, probs):
+            pct = round(float(prob) * 100, 2)
+            if cls_name == "Hate Speech":
+                breakdown["hate"] = pct
+            elif cls_name == "Offensive":
+                breakdown["offensive"] = pct
+            else:
+                breakdown["safe"] = pct
+
+        confidence = float(max(probs) * 100)
+    else:
+        confidence = 100.0
+
+    return label, confidence, breakdown
+
+
+# ============================================================
+# ROUTES: HOME / AUTH
 # ============================================================
 
 @app.route("/")
 def home():
-
     if "user_id" in session:
         return redirect(url_for("dashboard"))
-
     return redirect(url_for("login"))
 
 
-# ============================================================
-# REGISTER - EVERYONE CAN REGISTER
-# ============================================================
-
 @app.route("/register", methods=["GET", "POST"])
 def register():
+    if "user_id" in session:
+        return redirect(url_for("dashboard"))
 
     if request.method == "POST":
-
         username = request.form.get("username", "").strip()
         email = request.form.get("email", "").strip()
         password = request.form.get("password", "")
-        confirm_password = request.form.get(
-            "confirm_password", ""
-        )
+        confirm_password = request.form.get("confirm_password", "")
 
         if not username or not email or not password:
             flash("All fields are required.", "danger")
@@ -310,169 +229,154 @@ def register():
             return redirect(url_for("register"))
 
         if len(password) < 4:
-            flash(
-                "Password must contain at least 4 characters.",
-                "warning"
-            )
+            flash("Password must contain at least 4 characters.", "warning")
             return redirect(url_for("register"))
 
         hashed_password = generate_password_hash(
-            password,
-            method="pbkdf2:sha256"
+            password, method="pbkdf2:sha256"
         )
-
-        created_at = datetime.now().strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
+        created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         conn = get_db()
-
         try:
-            conn.execute("""
-                INSERT INTO users
-                (username, email, password, role, created_at)
+            existing = conn.execute(
+                """
+                SELECT id FROM users
+                WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)
+                """,
+                (username, email),
+            ).fetchone()
+
+            if existing is not None:
+                flash("Username or email already exists.", "danger")
+                return redirect(url_for("register"))
+
+            conn.execute(
+                """
+                INSERT INTO users (username, email, password, role, created_at)
                 VALUES (?, ?, ?, ?, ?)
-            """, (
-                username,
-                email,
-                hashed_password,
-                "user",
-                created_at
-            ))
-
-            conn.commit()
-
-            flash(
-                "Registration successful. Please login.",
-                "success"
+                """,
+                (username, email, hashed_password, "user", created_at),
             )
-
+            conn.commit()
+            flash("Registration successful. Please sign in.", "success")
             return redirect(url_for("login"))
 
         except sqlite3.IntegrityError:
-            flash(
-                "Username or email already exists.",
-                "danger"
-            )
+            flash("Username or email already exists.", "danger")
             return redirect(url_for("register"))
-
         finally:
             conn.close()
 
     return render_template("register.html")
 
 
-# ============================================================
-# LOGIN - EVERY REGISTERED USER CAN LOGIN
-# ============================================================
-
 @app.route("/login", methods=["GET", "POST"])
 def login():
-
     if "user_id" in session:
         return redirect(url_for("dashboard"))
 
     if request.method == "POST":
-
-        username = request.form.get("username", "").strip()
+        identifier = request.form.get("username", "").strip()
         password = request.form.get("password", "")
 
-        if not username or not password:
-            flash(
-                "Please enter username and password.",
-                "danger"
-            )
+        if not identifier or not password:
+            flash("Please enter username/email and password.", "danger")
             return redirect(url_for("login"))
 
         conn = get_db()
-
-        user = conn.execute("""
+        user = conn.execute(
+            """
             SELECT *
             FROM users
             WHERE username = ?
-        """, (username,)).fetchone()
-
+               OR LOWER(username) = LOWER(?)
+               OR LOWER(email) = LOWER(?)
+            LIMIT 1
+            """,
+            (identifier, identifier, identifier),
+        ).fetchone()
         conn.close()
 
         if user:
-
             try:
-                valid_password = check_password_hash(
-                    user["password"],
-                    password
-                )
+                valid_password = check_password_hash(user["password"], password)
             except (ValueError, TypeError):
                 valid_password = False
 
             if valid_password:
-
                 session.clear()
-
+                session.permanent = True
                 session["user_id"] = user["id"]
                 session["username"] = user["username"]
                 session["role"] = user["role"] or "user"
                 session["email"] = user["email"] or ""
 
-                print("LOGIN USER:", session["username"])
-                print("LOGIN ROLE:", session["role"])
-
-                flash("Login successful.", "success")
-
+                flash(f"Welcome back, {user['username']}!", "success")
                 return redirect(url_for("dashboard"))
 
-        flash("Invalid username or password.", "danger")
+        flash("Invalid username/email or password.", "danger")
         return redirect(url_for("login"))
 
     return render_template("login.html")
 
 
+@app.route("/logout")
+def logout():
+    session.clear()
+    flash("You have been logged out.", "success")
+    return redirect(url_for("login"))
+
+
 # ============================================================
-# USER DASHBOARD
+# ROUTES: USER DASHBOARD & PREDICTION
 # ============================================================
 
 @app.route("/dashboard")
 @login_required
 def dashboard():
-
     username = session.get("username", "")
-
     conn = get_db()
 
-    total = conn.execute("""
-        SELECT COUNT(*) AS count
-        FROM predictions
-        WHERE username = ?
-    """, (username,)).fetchone()["count"]
+    total = conn.execute(
+        "SELECT COUNT(*) AS count FROM predictions WHERE username = ?",
+        (username,),
+    ).fetchone()["count"]
 
-    hate_count = conn.execute("""
-        SELECT COUNT(*) AS count
-        FROM predictions
-        WHERE username = ?
-        AND prediction = 'Hate Speech'
-    """, (username,)).fetchone()["count"]
+    hate_count = conn.execute(
+        """
+        SELECT COUNT(*) AS count FROM predictions
+        WHERE username = ? AND prediction = 'Hate Speech'
+        """,
+        (username,),
+    ).fetchone()["count"]
 
-    safe_count = conn.execute("""
-        SELECT COUNT(*) AS count
-        FROM predictions
-        WHERE username = ?
-        AND prediction = 'Safe'
-    """, (username,)).fetchone()["count"]
+    safe_count = conn.execute(
+        """
+        SELECT COUNT(*) AS count FROM predictions
+        WHERE username = ? AND prediction = 'Safe'
+        """,
+        (username,),
+    ).fetchone()["count"]
 
-    offensive_count = conn.execute("""
-        SELECT COUNT(*) AS count
-        FROM predictions
-        WHERE username = ?
-        AND prediction = 'Offensive'
-    """, (username,)).fetchone()["count"]
+    offensive_count = conn.execute(
+        """
+        SELECT COUNT(*) AS count FROM predictions
+        WHERE username = ? AND prediction = 'Offensive'
+        """,
+        (username,),
+    ).fetchone()["count"]
 
-    recent_predictions = conn.execute("""
-        SELECT id, username, text, prediction,
-               confidence, created_at
+    recent_predictions = conn.execute(
+        """
+        SELECT id, username, text, prediction, confidence, status, created_at
         FROM predictions
         WHERE username = ?
         ORDER BY id DESC
         LIMIT 10
-    """, (username,)).fetchall()
+        """,
+        (username,),
+    ).fetchall()
 
     conn.close()
 
@@ -483,18 +387,14 @@ def dashboard():
         hate_count=hate_count,
         safe_count=safe_count,
         offensive_count=offensive_count,
-        recent_predictions=recent_predictions
+        recent_predictions=recent_predictions,
+        model_loaded=(model is not None and vectorizer is not None),
     )
 
-
-# ============================================================
-# PREDICTION
-# ============================================================
 
 @app.route("/predict", methods=["POST"])
 @login_required
 def predict():
-
     text = request.form.get("text", "").strip()
 
     if not text:
@@ -502,91 +402,36 @@ def predict():
         return redirect(url_for("dashboard"))
 
     if model is None or vectorizer is None:
-        flash(
-            "Machine learning model is not loaded.",
-            "danger"
-        )
+        flash("Machine learning model is not loaded.", "danger")
         return redirect(url_for("dashboard"))
 
     try:
-
-        transformed_text = vectorizer.transform([text])
-
-        predicted_value = model.predict(transformed_text)[0]
-
-        predicted_string = str(
-            predicted_value
-        ).lower().strip()
-
-        if predicted_string in {
-            "0", "hate", "hate speech",
-            "hatespeech", "hate_speech"
-        }:
-            prediction = "Hate Speech"
-
-        elif predicted_string in {
-            "1", "safe", "neither", "normal",
-            "not hate", "not_hate",
-            "not hate speech", "non-hate", "non_hate"
-        }:
-            prediction = "Safe"
-
-        elif predicted_string in {
-            "offensive", "offensive speech",
-            "offensive_language"
-        }:
-            prediction = "Offensive"
-
-        elif "hate" in predicted_string:
-            prediction = "Hate Speech"
-
-        elif "offensive" in predicted_string:
-            prediction = "Offensive"
-
-        else:
-            prediction = "Safe"
-
-        confidence = 0.0
-
-        if hasattr(model, "predict_proba"):
-            probabilities = model.predict_proba(
-                transformed_text
-            )[0]
-
-            confidence = float(max(probabilities) * 100)
-
+        prediction, confidence, breakdown = classify_text(text)
     except Exception as error:
-
         app.logger.exception("Prediction failed: %s", error)
-
-        flash(
-            "Prediction failed. Please check the ML model.",
-            "danger"
-        )
-
+        flash("Prediction failed. Please check the ML model.", "danger")
         return redirect(url_for("dashboard"))
 
     status = (
-        "Flagged"
-        if prediction in {"Hate Speech", "Offensive"}
-        else "Safe"
+        "Flagged" if prediction in {"Hate Speech", "Offensive"} else "Safe"
     )
 
     conn = get_db()
-
-    conn.execute("""
+    conn.execute(
+        """
         INSERT INTO predictions
         (username, text, prediction, confidence, created_at, status)
         VALUES (?, ?, ?, ?, ?, ?)
-    """, (
-        session.get("username"),
-        text,
-        prediction,
-        confidence,
-        datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        status
-    ))
-
+        """,
+        (
+            session.get("username"),
+            text,
+            prediction,
+            confidence,
+            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            status,
+        ),
+    )
     conn.commit()
     conn.close()
 
@@ -594,134 +439,104 @@ def predict():
         "result.html",
         text=text,
         prediction=prediction,
-        confidence=round(confidence, 2)
+        result=prediction,
+        confidence=round(confidence, 2),
+        breakdown=breakdown,
+        status=status,
     )
 
 
 # ============================================================
-# ANALYTICS DASHBOARD - MODERATOR ONLY
+# ROUTES: ANALYTICS (PERSONAL FOR USERS, GLOBAL FOR MODERATORS)
 # ============================================================
 
 @app.route("/analytics")
-@moderator_required
+@login_required
 def analytics():
+    is_mod = session.get("role") in ("admin", "moderator")
+    username = session.get("username", "")
 
     conn = get_db()
-
     try:
+        where_clause = "" if is_mod else "WHERE username = ?"
+        params = () if is_mod else (username,)
 
-        total = conn.execute("""
-            SELECT COUNT(*) FROM predictions
-        """).fetchone()[0]
+        def count_query(extra_condition=""):
+            if where_clause and extra_condition:
+                sql = f"SELECT COUNT(*) FROM predictions {where_clause} AND {extra_condition}"
+            elif where_clause:
+                sql = f"SELECT COUNT(*) FROM predictions {where_clause}"
+            elif extra_condition:
+                sql = f"SELECT COUNT(*) FROM predictions WHERE {extra_condition}"
+            else:
+                sql = "SELECT COUNT(*) FROM predictions"
+            return conn.execute(sql, params).fetchone()[0]
 
-        hate = conn.execute("""
-            SELECT COUNT(*) FROM predictions
-            WHERE prediction = 'Hate Speech'
-        """).fetchone()[0]
+        total = count_query()
+        hate = count_query("prediction = 'Hate Speech'")
+        offensive = count_query("prediction = 'Offensive'")
+        safe = count_query("prediction = 'Safe'")
 
-        safe = conn.execute("""
-            SELECT COUNT(*) FROM predictions
-            WHERE prediction = 'Safe'
-        """).fetchone()[0]
+        flagged = count_query("status = 'Flagged'")
+        reviewed = count_query("status = 'Reviewed'")
+        approved = count_query("status = 'Approved'")
+        removed = count_query("status = 'Removed'")
+        safe_status = count_query("status = 'Safe'")
 
-        flagged = conn.execute("""
-            SELECT COUNT(*) FROM predictions
-            WHERE status = 'Flagged'
-        """).fetchone()[0]
-
-        reviewed = conn.execute("""
-            SELECT COUNT(*) FROM predictions
-            WHERE status = 'Reviewed'
-        """).fetchone()[0]
-
-        approved = conn.execute("""
-            SELECT COUNT(*) FROM predictions
-            WHERE status = 'Approved'
-        """).fetchone()[0]
-
-        removed = conn.execute("""
-            SELECT COUNT(*) FROM predictions
-            WHERE status = 'Removed'
-        """).fetchone()[0]
-
-        safe_status = conn.execute("""
-            SELECT COUNT(*) FROM predictions
-            WHERE status = 'Safe'
-        """).fetchone()[0]
-
-        hate_percentage = (
-            round((hate / total) * 100, 2)
-            if total > 0 else 0
-        )
+        hate_percentage = round((hate / total) * 100, 2) if total > 0 else 0
 
         return render_template(
             "analytics.html",
+            scope_label="Global Platform" if is_mod else f"User: {username}",
             total=total,
             hate=hate,
+            offensive=offensive,
             safe=safe,
             hate_percentage=hate_percentage,
             flagged=flagged,
             reviewed=reviewed,
             approved=approved,
             removed=removed,
-            safe_status=safe_status
+            safe_status=safe_status,
         )
-
     except sqlite3.Error as error:
-
         app.logger.exception("Analytics database error")
-
         return f"Analytics database error: {error}", 500
-
     finally:
         conn.close()
 
 
 # ============================================================
-# MODERATOR DASHBOARD
+# ROUTES: MODERATOR QUEUE
 # ============================================================
 
 @app.route("/moderator")
 @moderator_required
 def moderator():
-
     conn = get_db()
-
-    predictions = conn.execute("""
-        SELECT id, username, text, prediction,
-               confidence, created_at, status
+    predictions = conn.execute(
+        """
+        SELECT id, username, text, prediction, confidence, created_at, status
         FROM predictions
         ORDER BY id DESC
-    """).fetchall()
-
+        """
+    ).fetchall()
     conn.close()
 
-    return render_template(
-        "moderator.html",
-        predictions=predictions
-    )
+    return render_template("moderator.html", predictions=predictions)
 
 
-# ============================================================
-# MODERATOR - UPDATE PREDICTION STATUS
-# ============================================================
-
-@app.route(
-    "/moderator/update/<int:prediction_id>",
-    methods=["POST"]
-)
+@app.route("/moderator/update/<int:prediction_id>", methods=["POST"])
 @moderator_required
 def update_prediction_status(prediction_id):
-
     new_status = request.form.get("status", "").strip()
-
     allowed_statuses = {
         "Pending",
         "Flagged",
         "Reviewed",
         "Approved",
         "Removed",
-        "Safe"
+        "Safe",
     }
 
     if new_status not in allowed_statuses:
@@ -729,21 +544,16 @@ def update_prediction_status(prediction_id):
         return redirect(url_for("moderator"))
 
     conn = get_db()
-
-    cursor = conn.execute("""
-        UPDATE predictions
-        SET status = ?
-        WHERE id = ?
-    """, (new_status, prediction_id))
-
+    cursor = conn.execute(
+        "UPDATE predictions SET status = ? WHERE id = ?",
+        (new_status, prediction_id),
+    )
     conn.commit()
-
     updated = cursor.rowcount
-
     conn.close()
 
     if updated:
-        flash("Prediction status updated.", "success")
+        flash(f"Record #{prediction_id} updated to {new_status}.", "success")
     else:
         flash("Prediction record not found.", "warning")
 
@@ -751,136 +561,69 @@ def update_prediction_status(prediction_id):
 
 
 # ============================================================
-# USER HISTORY
+# ROUTES: USER HISTORY
 # ============================================================
 
 @app.route("/history")
 @login_required
 def history():
-
     username = session.get("username", "")
-
     conn = get_db()
-
-    predictions = conn.execute("""
-        SELECT id, username, text, prediction,
-               confidence, created_at
+    predictions = conn.execute(
+        """
+        SELECT id, username, text, prediction, confidence, status, created_at
         FROM predictions
         WHERE username = ?
         ORDER BY id DESC
-    """, (username,)).fetchall()
-
+        """,
+        (username,),
+    ).fetchall()
     conn.close()
 
     return render_template(
-        "history.html",
-        username=username,
-        predictions=predictions
+        "history.html", username=username, predictions=predictions
     )
 
 
-# ============================================================
-# DELETE USER PREDICTION
-# ============================================================
-
-@app.route(
-    "/delete/<int:prediction_id>",
-    methods=["POST"]
-)
+@app.route("/delete/<int:prediction_id>", methods=["POST"])
 @login_required
 def delete_prediction(prediction_id):
-
     username = session.get("username", "")
-
     conn = get_db()
-
-    conn.execute("""
-        DELETE FROM predictions
-        WHERE id = ?
-        AND username = ?
-    """, (prediction_id, username))
-
+    conn.execute(
+        "DELETE FROM predictions WHERE id = ? AND username = ?",
+        (prediction_id, username),
+    )
     conn.commit()
     conn.close()
 
     flash("Prediction deleted successfully.", "success")
-
     return redirect(url_for("history"))
 
 
 # ============================================================
-# LOGOUT
-# ============================================================
-
-@app.route("/logout")
-def logout():
-
-    session.clear()
-
-    flash("You have been logged out.", "success")
-
-    return redirect(url_for("login"))
-
-
-# ============================================================
-# 404 ERROR HANDLER
+# ERROR HANDLERS
 # ============================================================
 
 @app.errorhandler(404)
 def page_not_found(error):
+    return render_template(
+        "error.html",
+        code=404,
+        title="Page Not Found",
+        message="The requested HateGuard page does not exist.",
+    ), 404
 
-    return """
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <title>404 - HateGuard</title>
-    </head>
-    <body style="
-        background:#020617;
-        color:white;
-        font-family:Arial;
-        text-align:center;
-        padding-top:100px;
-    ">
-        <h1 style="color:#38bdf8;font-size:60px">404</h1>
-        <h2>Page Not Found</h2>
-        <p>The requested HateGuard page does not exist.</p>
-        <a style="color:#60a5fa" href="/">Return to HateGuard</a>
-    </body>
-    </html>
-    """, 404
-
-
-# ============================================================
-# 500 ERROR HANDLER
-# ============================================================
 
 @app.errorhandler(500)
 def internal_server_error(error):
-
-    app.logger.exception(
-        "Internal server error: %s", error
-    )
-
-    return """
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <title>500 - HateGuard</title>
-    </head>
-    <body style="
-        background:#020617;
-        color:white;
-        font-family:Arial;
-        text-align:center;
-        padding-top:100px;
-    ">
-        <h1 style="color:#ef4444;font-size:60px">500</h1>
-        <h2>Internal Server Error</h2>
-        <p>Something went wrong in HateGuard.</p>
-    </body>
-    </html>
-    """, 500
+    app.logger.exception("Internal server error: %s", error)
+    return render_template(
+        "error.html",
+        code=500,
+        title="Internal Server Error",
+        message="Something went wrong in HateGuard.",
+    ), 500
 
 
 # ============================================================
@@ -888,25 +631,18 @@ def internal_server_error(error):
 # ============================================================
 
 if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5001))
 
     print("==============================================")
     print("              HATEGUARD AI")
     print("     HATE SPEECH DETECTION SYSTEM")
     print("==============================================")
-
-    init_db()
-    load_model()
-
-    print("")
-    print("Login:     http://127.0.0.1:5000/login")
-    print("Register:  http://127.0.0.1:5000/register")
-    print("Dashboard: http://127.0.0.1:5000/dashboard")
-    print("Analytics: http://127.0.0.1:5000/analytics")
-    print("Moderator: http://127.0.0.1:5000/moderator")
+    print(f"App URL:   http://127.0.0.1:{port}/")
+    print(f"Login:     http://127.0.0.1:{port}/login")
+    print(f"Register:  http://127.0.0.1:{port}/register")
+    print(f"Dashboard: http://127.0.0.1:{port}/dashboard")
+    print(f"Analytics: http://127.0.0.1:{port}/analytics")
+    print(f"Moderator: http://127.0.0.1:{port}/moderator")
     print("==============================================")
 
-    app.run(
-        host="127.0.0.1",
-        port=5000,
-        debug=True
-    )
+    app.run(host="127.0.0.1", port=port, debug=True)

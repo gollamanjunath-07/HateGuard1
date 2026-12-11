@@ -1,37 +1,96 @@
-<form method="POST" action="{{ url_for('register') }}">
+{% extends "base.html" %}
 
-    <label>Username</label>
-    <input
-        type="text"
-        name="username"
-        placeholder="Enter username"
-        required
-    >
+{% block title %}Create Account — HateGuard AI{% endblock %}
 
-    <label>Email</label>
-    <input
-        type="email"
-        name="email"
-        placeholder="Enter email"
-        required
-    >
+{% block content %}
+<div class="auth-container">
+    <div class="auth-card">
+        <div class="auth-brand">
+            <div class="logo-mark" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                </svg>
+            </div>
+            <h1>HateGuard AI</h1>
+            <p class="subtitle">Create your account to start analyzing text</p>
+        </div>
 
-    <label>Password</label>
-    <input
-        type="password"
-        name="password"
-        placeholder="Enter password"
-        required
-    >
+        <h2>Create Account</h2>
 
-    <label>Confirm Password</label>
-    <input
-        type="password"
-        name="confirm_password"
-        placeholder="Confirm password"
-        required
-    >
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% for category, message in messages %}
+                <div class="alert {{ category }}">{{ message }}</div>
+            {% endfor %}
+        {% endwith %}
 
-    <button type="submit">Create Account</button>
+        <form method="POST" action="{{ url_for('register') }}">
+            <label for="username">Username</label>
+            <input
+                id="username"
+                type="text"
+                name="username"
+                placeholder="Choose a username"
+                autocomplete="username"
+                required
+            >
 
-</form>
+            <label for="email">Email Address</label>
+            <input
+                id="email"
+                type="email"
+                name="email"
+                placeholder="you@example.com"
+                autocomplete="email"
+                required
+            >
+
+            <label for="password">Password</label>
+            <div class="input-wrap">
+                <input
+                    id="password"
+                    type="password"
+                    name="password"
+                    placeholder="At least 4 characters"
+                    autocomplete="new-password"
+                    minlength="4"
+                    required
+                >
+                <button type="button" class="toggle-pw" onclick="togglePassword('password', this)">Show</button>
+            </div>
+
+            <label for="confirm_password">Confirm Password</label>
+            <div class="input-wrap">
+                <input
+                    id="confirm_password"
+                    type="password"
+                    name="confirm_password"
+                    placeholder="Re-enter password"
+                    autocomplete="new-password"
+                    minlength="4"
+                    required
+                >
+                <button type="button" class="toggle-pw" onclick="togglePassword('confirm_password', this)">Show</button>
+            </div>
+
+            <button type="submit" class="primary-btn">Create Account</button>
+        </form>
+
+        <p class="auth-link">
+            Already have an account?
+            <a href="{{ url_for('login') }}">Sign In</a>
+        </p>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function togglePassword(inputId, btn) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    const isPassword = input.type === "password";
+    input.type = isPassword ? "text" : "password";
+    btn.textContent = isPassword ? "Hide" : "Show";
+}
+</script>
+{% endblock %}

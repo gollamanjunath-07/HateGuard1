@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block title %}{{ code }} — HateGuard AI{% endblock %}
+
+{% block content %}
+<div class="auth-container">
+    <div class="auth-card" style="text-align:center;">
+        <div class="auth-brand">
+            <div class="logo-mark" aria-hidden="true">{{ code }}</div>
+            <h1>{{ title }}</h1>
+            <p class="subtitle">{{ message }}</p>
+        </div>
+        <a href="{{ url_for('home') }}" class="button-link primary-btn">Return to HateGuard</a>
+    </div>
+</div>
+{% endblock %}

@@ -1,89 +1,75 @@
-<!DOCTYPE html>
-<html lang="en">
+{% extends "base.html" %}
 
-<head>
+{% block title %}Sign In — HateGuard AI{% endblock %}
 
-    <meta charset="UTF-8">
-
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
-
-    <title>Login - HateGuard</title>
-
-    <link rel="stylesheet"
-          href="{{ url_for('static', filename='style.css') }}">
-
-</head>
-
-<body>
-
+{% block content %}
 <div class="auth-container">
-
     <div class="auth-card">
+        <div class="auth-brand">
+            <div class="logo-mark" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                </svg>
+            </div>
+            <h1>HateGuard AI</h1>
+            <p class="subtitle">AI-Powered Hate Speech Detection &amp; Moderation</p>
+        </div>
 
-        <h1>HateGuard</h1>
+        <h2>Sign in to your account</h2>
 
-        <p class="subtitle">
-            Hate Speech Detection System
-        </p>
-
-        <h2>Login</h2>
-
-        {% with messages = get_flashed_messages(
-            with_categories=true
-        ) %}
-
+        {% with messages = get_flashed_messages(with_categories=true) %}
             {% for category, message in messages %}
-
-                <div class="alert {{ category }}">
-                    {{ message }}
-                </div>
-
+                <div class="alert {{ category }}">{{ message }}</div>
             {% endfor %}
-
         {% endwith %}
 
+        <form method="POST" action="{{ url_for('login') }}">
+            <label for="username">Username or Email</label>
+            <input
+                id="username"
+                type="text"
+                name="username"
+                placeholder="Enter username or email"
+                autocomplete="username"
+                required
+            >
 
-        <form method="POST"
-              action="{{ url_for('login') }}">
+            <label for="password">Password</label>
+            <div class="input-wrap">
+                <input
+                    id="password"
+                    type="password"
+                    name="password"
+                    placeholder="Enter password"
+                    autocomplete="current-password"
+                    required
+                >
+                <button type="button" class="toggle-pw" onclick="togglePassword('password', this)">Show</button>
+            </div>
 
-            <label>Username</label>
-
-            <input type="text"
-                   name="username"
-                   placeholder="Enter username"
-                   required>
-
-
-            <label>Password</label>
-
-            <input type="password"
-                   name="password"
-                   placeholder="Enter password"
-                   required>
-
-
-            <button type="submit">
-                Login
-            </button>
-
+            <button type="submit" class="primary-btn">Sign In</button>
         </form>
 
+        <div class="auth-hint">
+            Default Moderator: <code>admin</code> / <code>admin123</code>
+        </div>
 
         <p class="auth-link">
-
             Don't have an account?
-
-            <a href="{{ url_for('register') }}">
-                Register
-            </a>
-
+            <a href="{{ url_for('register') }}">Create Account</a>
         </p>
-
     </div>
-
 </div>
+{% endblock %}
 
-</body>
-
-</html>
+{% block scripts %}
+<script>
+function togglePassword(inputId, btn) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    const isPassword = input.type === "password";
+    input.type = isPassword ? "text" : "password";
+    btn.textContent = isPassword ? "Hide" : "Show";
+}
+</script>
+{% endblock %}
