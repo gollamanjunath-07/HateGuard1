@@ -9,7 +9,7 @@ DATABASE = os.path.join(BASE_DIR, "hate_speech.db")
 
 def get_connection():
     """Return a SQLite connection with dictionary-style row access."""
-    conn = sqlite3.connect(DATABASE)
+    conn = sqlite3.connect(DATABASE, timeout=15)
     conn.row_factory = sqlite3.Row
     return conn
 
